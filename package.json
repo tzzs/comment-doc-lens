@@ -245,10 +245,15 @@
   "scripts": {
     "compile": "tsc -p .",
     "watch": "tsc -watch -p .",
-    "test": "npm run compile && node --test out/test/*.test.js",
-    "test:coverage": "npm run compile && node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-branches=80 --test-coverage-functions=80 out/test/*.test.js",
+    "test": "npm run compile && npm run check:repo && node --test out/test/*.test.js",
+    "test:coverage": "npm run compile && npm run check:repo && node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-branches=80 --test-coverage-functions=80 out/test/*.test.js",
     "test:integration": "npm run compile && node out/test/integration/runTest.js",
     "test:all": "npm test && npm run test:integration",
+    "check:repo": "npm run check:language-support && npm run check:read-only-boundary && npm run check:agent-text",
+    "check:agent-text": "node scripts/check-agent-text.js",
+    "check:commit-title": "node scripts/check-conventional-commit.js",
+    "check:language-support": "node scripts/check-language-support.js",
+    "check:read-only-boundary": "node scripts/check-read-only-boundary.js",
     "harness:check": "node scripts/check-harness-docs.js",
     "package": "vsce package",
     "vscode:prepublish": "npm run compile"

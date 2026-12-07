@@ -14,8 +14,6 @@ Real language-service evidence means all of these are captured from VS Code with
 - whether source fallback was used when hover was missing or signature-only;
 - a screenshot or copied Output Channel excerpt showing the hint at the reference site.
 
-Do not mark a language as `stable` from source fallback alone. Source fallback proves Comment Doc Lens can recover docs, but stable promotion also needs real hover/definition evidence from the language service.
-
 ## Local Snapshot
 
 This snapshot explains what could and could not be verified in the current local environment.
@@ -213,13 +211,3 @@ Definition returned declaration:
 Source fallback used:
 Screenshot or Output Channel excerpt:
 ```
-
-## Promotion Gate
-
-An experimental language can be considered for `stable` only after:
-
-- its fixture has a completed real language-service capture in this document;
-- `docs/language-support.md` points to that evidence;
-- adapter tests cover declaration filtering, source fallback, and noisy declaration-signature symbols;
-- a screenshot or Output Channel excerpt proves the hint appears at the call site;
-- CI passes after the evidence and docs update.

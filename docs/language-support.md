@@ -113,16 +113,3 @@ C#、Ruby、Kotlin、Swift 和 C/C++ 的真实语言服务验证入口统一在 
 | C/C++ | `experimental` | 已具备 Doxygen source fallback，继续补真实语言服务 evidence | compile commands、include path 和多扩展 provider 差异 |
 
 详细评估见 [第二批语言接入评估](second-batch-language-evaluation.md)。
-
-## 验证规则
-
-新增或升级语言时必须满足：
-
-- adapter 中声明 `languageIds`、`displayName`、`supportLevel`、`documentationSource` 和必要 fallback 能力；
-- package activation/configuration 包含对应 language id；
-- 至少一个 fixture 覆盖该语言的代表性文档注释；
-- 单元测试覆盖 adapter 过滤、source fallback 或 language-service-only 降级行为；
-- 如可行，integration fixture 覆盖 VS Code 实际 inlay hint 输出；
-- README 或本矩阵说明依赖、限制和验证状态；
-- `npm test` 必须通过；
-- 发布前运行 `npm run compile`、`npm test`、`npm run package`，并尽量运行 `npm run test:integration`。

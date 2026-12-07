@@ -13,6 +13,32 @@ permissions:
   contents: read
 
 jobs:
+  titles:
+    name: Conventional commit titles
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check commit and pull request titles
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          SUBJECT="$(git log -1 --pretty=%s)"
+          case "$SUBJECT" in
+            Merge\ *) echo "Skipping merge commit: $SUBJECT" ;;
+            *) node scripts/check-conventional-commit.js "$SUBJECT" ;;
+          esac
+          if [ -n "$PR_TITLE" ]; then
+            node scripts/check-conventional-commit.js "$PR_TITLE"
+          fi
+
   test:
     name: Test on Node.js ${{ matrix.node-version }}
     runs-on: ubuntu-latest
@@ -39,3 +65,6 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Check documentation harness
+        run: npm run harness:check
