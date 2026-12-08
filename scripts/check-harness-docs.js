@@ -6,6 +6,7 @@ const failures = [];
 
 const requiredFiles = [
   'AGENTS.md',
+  'CLAUDE.md',
   'docs/README.md',
   'docs/language-support.md',
   'docs/language-service-evidence.md',
@@ -26,6 +27,7 @@ for (const file of requiredFiles) {
 checkPackageIdentity();
 checkDocsIndex();
 checkMarkdownLinks('AGENTS.md');
+checkMarkdownLinks('CLAUDE.md');
 checkMarkdownLinks('docs/README.md');
 
 if (failures.length > 0) {

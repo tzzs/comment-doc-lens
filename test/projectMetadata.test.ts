@@ -206,7 +206,6 @@ test('sample gallery, evidence doc, and positioning article are packaged', () =>
   assert.match(gallery, /Go/);
   assert.match(gallery, /TypeScript/);
   assert.match(evidence, /test-fixtures\/language-service\/csharp/);
-  assert.match(evidence, /Do not mark a language as `stable` from source fallback alone/);
   assert.match(article, /without generating comments/i);
   assert.match(article, /does not call an LLM/i);
 });
@@ -275,7 +274,6 @@ test('language service evidence keeps capture status conservative', () => {
 
   assert.match(evidence, /Current local capture status/i);
   assert.match(evidence, /Capture blocked by missing recommended extension/i);
-  assert.match(evidence, /Do not mark a language as `stable` from source fallback alone/);
   assert.match(evidence, /C#.*pending real language-service capture/s);
   assert.match(evidence, /Ruby.*pending real language-service capture/s);
   assert.match(evidence, /Kotlin.*pending real language-service capture/s);
@@ -302,7 +300,6 @@ test('readmes keep user-facing language support levels concise', () => {
 });
 
 test('maintenance docs define cadence, metrics, and release checks', () => {
-  const agents = readFileSync(join(process.cwd(), 'AGENTS.md'), 'utf8');
   const optimizationPlan = readFileSync(join(process.cwd(), 'docs/2026-06-16-comment-lens-optimization-plan.md'), 'utf8');
   const maintenance = readFileSync(join(process.cwd(), 'docs/maintenance-metrics.md'), 'utf8');
   const releaseChecklist = readFileSync(join(process.cwd(), 'docs/release-quality-checklist.md'), 'utf8');
@@ -316,12 +313,27 @@ test('maintenance docs define cadence, metrics, and release checks', () => {
   assert.match(releaseChecklist, /npm run package/);
   assert.match(releaseChecklist, /Open VSX downloads/);
   assert.match(releaseChecklist, /Marketplace Acquisition Trend/);
-  assert.match(agents, /Commit and PR Title Requirements/);
-  assert.match(agents, /Conventional Commits/);
-  assert.match(agents, /PR title/);
-  assert.match(agents, /\[codex\]/);
   assert.match(releaseChecklist, /PR title uses Conventional Commit format/);
   assert.match(releaseChecklist, /Conventional Commit/);
+});
+
+test('commit and pull request titles are enforced by a check, not by prose', () => {
+  const { validateTitle } = require('../../scripts/check-conventional-commit.js') as {
+    validateTitle: (title: string) => string[];
+  };
+  const ciWorkflow = readFileSync(join(process.cwd(), '.github/workflows/ci.yml'), 'utf8');
+
+  assert.deepEqual(validateTitle('feat(hints): rank candidates'), []);
+  assert.notDeepEqual(validateTitle('[codex] feat(hints): rank candidates'), []);
+  assert.notDeepEqual(validateTitle('Feature: rank candidates'), []);
+  assert.match(ciWorkflow, /scripts\/check-conventional-commit\.js/);
+});
+
+test('the language promotion gate runs inside the fast regression gate', () => {
+  const packageJson = readPackageJson() as PackageJson & { scripts: Record<string, string> };
+
+  assert.match(packageJson.scripts['check:repo'], /check:language-support/);
+  assert.match(packageJson.scripts.test, /check:repo/);
 });
 
 test('language configuration describes registered adapter semantics', () => {
