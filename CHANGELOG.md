@@ -2,17 +2,18 @@
 
 ## [0.8.0](https://github.com/tzzs/comment-doc-lens/compare/comment-doc-lens-v0.7.0...comment-doc-lens-v0.8.0) (2026-12-16)
 
+### Inline documentation
 
-### Features
+* Summaries on a line now share the configured length limit. Longer summaries use an ellipsis and folded symbols appear as `+N`. Markdown links and emoji stay readable. ([#50](https://github.com/tzzs/comment-doc-lens/pull/50))
+* Enable `commentDocLens.enableHintInteractions` to read full documentation on hover and jump to each visible symbol’s own definition. Hints remain display-only by default.
+* Toggle hints with Ctrl+Alt+D (Cmd+Alt+D on macOS). Workspace diagnosis now reports progress and supports cancellation. ([#47](https://github.com/tzzs/comment-doc-lens/pull/47))
 
-* add diagnosis progress, cache invalidation, hint interactions, keybinding, and web support ([2cee277](https://github.com/tzzs/comment-doc-lens/commit/2cee277f1b184ac8d33f3d63180acac27ac6353a))
-* add diagnosis progress, cache invalidation, hint interactions, keybinding, and web support ([c7998b3](https://github.com/tzzs/comment-doc-lens/commit/c7998b373a380f9217a683232f302669b07941e4))
+### Performance and reliability
 
+* Reuse repeated requests for unchanged ranges, share pending lookups, resolve grouped details concurrently and stop reading lines once the scan budget is reached.
+* Refresh stale documentation after edits and retry incomplete results during language-service startup.
 
-### Performance Improvements
-
-* **hints:** resolve grouped hint candidates concurrently ([5d57f8f](https://github.com/tzzs/comment-doc-lens/commit/5d57f8fd6edc18a233f3553aa05de47c50496b15))
-* **hints:** reuse documentation lookups and compact grouped inlay hints ([#50](https://github.com/tzzs/comment-doc-lens/issues/50)) ([0376391](https://github.com/tzzs/comment-doc-lens/commit/03763919d28e533f7ba4b77a5d2878b60240bf32))
+Desktop VS Code remains the supported host. The web entry point is still unverified.
 
 ## [0.7.0](https://github.com/tzzs/comment-doc-lens/compare/comment-doc-lens-v0.6.3...comment-doc-lens-v0.7.0) (2026-08-17)
 
