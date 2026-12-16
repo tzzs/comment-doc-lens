@@ -5,7 +5,7 @@ import {
   classifyCandidate,
   getCandidatePriorityScore,
   prioritizeCandidates,
-  selectHintsForLineBudget,
+  groupPrioritizedHints,
   type PrioritizedHint
 } from '../src/candidatePriority';
 
@@ -69,7 +69,9 @@ test('selects highest priority hints per line while leaving other lines intact',
     { line: 1, character: 12, label: '// doc for another line', tooltip: 'doc for another line', candidate: { word: 'other', line: 1, startCharacter: 0, endCharacter: 5 } }
   ];
 
-  const selected = selectHintsForLineBudget(hints, [line, 'other();'], 2);
+  const candidates = prioritizeCandidates(hints.map((hint) => hint.candidate), [line, 'other();']);
+  const ordered = candidates.map((candidate) => hints.find((hint) => hint.candidate === candidate)!);
+  const selected = groupPrioritizedHints(ordered, 2).flat();
 
   assert.deepEqual(selected.map((hint) => hint.label), [
     '// doc for format',

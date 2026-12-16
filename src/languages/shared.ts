@@ -218,7 +218,7 @@ export function collectCommentsAtAnchor(
   }
 
   const definitionLine = find?.(anchorLine) ?? anchorLine;
-  return collect(definitionLine);
+  return definitionLine === anchorLine ? anchored : collect(definitionLine);
 }
 
 export function isCStyleMethodSignatureCandidate(

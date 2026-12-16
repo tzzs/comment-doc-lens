@@ -26,22 +26,48 @@ export const ELLIPSIS = '…';
  */
 export function summarizeDocumentation(fullText: string, policy: HintDisplayPolicy): string {
   const maxLines = Math.max(1, policy.maxLines);
-  const paragraph = firstParagraph(fullText, maxLines);
+  const paragraph = firstParagraph(fullText, maxLines)
+    .replace(/!?\[([^\[\]]+)\]\([^()\s]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1');
   if (paragraph.length <= policy.maxCharacters) {
     return paragraph;
   }
 
-  const budget = Math.max(1, policy.maxCharacters - ELLIPSIS.length);
-  const sentenceCut = truncateAtSentenceBoundary(paragraph, budget);
-  if (sentenceCut !== undefined) {
-    return `${sentenceCut}${ELLIPSIS}`;
+  return truncateSummary(paragraph, policy.maxCharacters);
+}
+
+let segmenter: Intl.Segmenter | undefined;
+
+/** Inspect only the visible prefix. A period inside a name, version or URL is not a sentence. */
+export function truncateSummary(text: string, maxCharacters: number): string {
+  if (text.length <= maxCharacters) return text;
+  const budget = Math.floor(maxCharacters) - ELLIPSIS.length;
+  if (budget <= 0) return ELLIPSIS;
+  let sentence = 0;
+  let space = 0;
+  let inCode = false;
+  for (let i = 0; i <= budget; i++) {
+    const ch = text[i];
+    if (ch === '`') inCode = !inCode;
+    if (inCode) continue;
+    if (/\s/.test(ch)) space = i;
+    if (i < budget && (/[。！？…]/.test(ch) || (/[.!?]/.test(ch) && /\s/.test(text[i + 1])))) {
+      sentence = i + 1;
+    }
   }
 
-  return `${truncateAtSafeBoundary(paragraph, budget)}${ELLIPSIS}`;
+  let end = sentence || space;
+  if (!end) {
+    segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    end = segmenter.segment(text).containing(budget)?.index ?? budget;
+  }
+  const prefix = text.slice(0, end).trimEnd();
+  return prefix.endsWith(ELLIPSIS) ? prefix : prefix + ELLIPSIS;
 }
 
 function firstParagraph(text: string, maxLines: number): string {
-  const lines = text.split(/\r?\n/).map((line) => line.trim());
+  const lines = text.split(/\r?\n/, maxLines).map((line) => line.trim());
   const selected: string[] = [];
   for (const line of lines) {
     if (line.length === 0) {
@@ -57,7 +83,7 @@ function firstParagraph(text: string, maxLines: number): string {
   }
 
   if (selected.length === 0) {
-    const fallback = lines.find((line) => line.length > 0);
+    const fallback = text.trimStart().split(/\r?\n/, 1)[0]?.trim();
     if (fallback) {
       selected.push(fallback);
     }
@@ -77,81 +103,4 @@ function isSectionBreak(line: string): boolean {
     return true;
   }
   return /^[\s|*_—–-]*-[-—–_*|\s]+$/.test(line);
-}
-
-function truncateAtSentenceBoundary(text: string, budget: number): string | undefined {
-  const sentences = splitSentences(text);
-  let result = '';
-  for (const sentence of sentences) {
-    if (result.length + sentence.length > budget) {
-      break;
-    }
-    result += sentence;
-  }
-  if (result.length === 0 || result.trimEnd() === text.trim()) {
-    return undefined;
-  }
-  return result.trimEnd();
-}
-
-function splitSentences(text: string): string[] {
-  const sentences: string[] = [];
-  let current = '';
-  let index = 0;
-  while (index < text.length) {
-    const ch = text[index];
-    if (ch === '…' || (ch === '.' && text[index + 1] === '.' && text[index + 2] === '.')) {
-      current += ch;
-      if (ch === '.') {
-        current += '..';
-        index += 3;
-      } else {
-        index += 1;
-      }
-      while (index < text.length && /\s/.test(text[index])) {
-        current += text[index];
-        index++;
-      }
-      sentences.push(current.trim());
-      current = '';
-      continue;
-    }
-
-    current += ch;
-    if (/[.!?。！？]/.test(ch)) {
-      while (index + 1 < text.length && /\s/.test(text[index + 1])) {
-        current += text[index + 1];
-        index++;
-      }
-      sentences.push(current.trim());
-      current = '';
-    }
-    index++;
-  }
-
-  if (current.trim().length > 0) {
-    sentences.push(current.trim());
-  }
-
-  return sentences.filter((sentence) => sentence.length > 0);
-}
-
-function truncateAtSafeBoundary(text: string, budget: number): string {
-  const sliced = text.slice(0, budget);
-  const index = lastSafeWhitespace(sliced);
-  return (index > 0 ? sliced.slice(0, index) : sliced).trimEnd();
-}
-
-function lastSafeWhitespace(text: string): number {
-  let inBackticks = false;
-  let last = -1;
-  for (let index = 0; index < text.length; index++) {
-    if (text[index] === '`') {
-      inBackticks = !inBackticks;
-    }
-    if (/\s/.test(text[index]) && !inBackticks) {
-      last = index;
-    }
-  }
-  return last;
 }

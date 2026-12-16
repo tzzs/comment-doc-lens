@@ -11,7 +11,7 @@
   "commentDocLens.configuration.languageOverrides.description": "按 VS Code 语言标识符配置每种语言的 Comment Doc Lens 设置。例如：{ \"python\": { \"enabled\": false } }。",
   "commentDocLens.configuration.languageOverrides.enabled.description": "为此语言启用或停用 Comment Doc Lens。",
   "commentDocLens.configuration.maxLineLength.description": "扫描候选符号时允许的最大源码行长度。更长的行会被跳过，以避免在生成文件或压缩文件中产生昂贵查找。",
-  "commentDocLens.configuration.maxHintLength.description": "行内文档摘要的最大字符数。",
+  "commentDocLens.configuration.maxHintLength.description": "同一行所有摘要的总字符上限，包含符号名和分隔符，不含前缀。",
   "commentDocLens.configuration.maxHintLines.description": "行内摘要最多考虑的文档行数。优先使用文档第一段；更长的文本会在句子边界处摘要并附加省略号。",
   "commentDocLens.configuration.maxHintsPerRequest.description": "单次 inlay hint 请求最多生成的提示数量。",
   "commentDocLens.configuration.maxHintsPerLine.description": "候选优先级排序后，同一源码行最多展示的行内文档提示数量。",
@@ -22,5 +22,5 @@
   "commentDocLens.configuration.resolveTimeoutMs.description": "单次文档查找最多等待的毫秒数。",
   "commentDocLens.configuration.maxCacheEntries.description": "文档查找缓存的最大条目数。",
   "commentDocLens.configuration.hintPrefix.description": "摘要前显示的提示前缀。",
-  "commentDocLens.configuration.enableHintInteractions.description": "当文档查找提供 tooltip 和定义位置时，启用 inlay hint 标签交互。详细信息会在 VS Code 请求时惰性解析。"
+  "commentDocLens.configuration.enableHintInteractions.description": "悬停在每段摘要或折叠标记 +N 上查看完整文档。有定义位置时，可从对应摘要跳转。"
 }

@@ -15,11 +15,27 @@ jobs:
   release-please:
     name: Release Please
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.release.outputs.tag_name }}
 
     steps:
       - name: Create or update release PR
+        id: release
         uses: googleapis/release-please-action@v4
         with:
-          token: ${{ secrets.PAT_TOKEN || github.token }}
+          token: ${{ github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  # Releases created by GITHUB_TOKEN do not start another release event workflow.
+  publish:
+    needs: release-please
+    if: startsWith(needs.release-please.outputs.release_tag, 'comment-doc-lens-v')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      release_tag: ${{ needs.release-please.outputs.release_tag }}
+    secrets:
+      VSCE_PAT: ${{ secrets.VSCE_PAT || secrets.VSCE_TOKEN }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT || secrets.OPENVSX_TOKEN }}

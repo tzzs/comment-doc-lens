@@ -1,4 +1,4 @@
-import { getLineText, type LineRange, type SymbolCandidate } from './candidateScanner';
+import { getLineText, type LineRange, type RangeLines, type SymbolCandidate } from './candidateScanner';
 import { nextNonWhitespaceCharacter } from './languages/shared';
 import type { CommentHint } from './hintBuilder';
 
@@ -19,80 +19,40 @@ export type CandidateRole = keyof typeof CANDIDATE_PRIORITY;
 
 export function prioritizeCandidates(
   candidates: readonly SymbolCandidate[],
-  lines: readonly string[],
+  lines: RangeLines,
   range?: LineRange
 ): SymbolCandidate[] {
   return candidates
     .map((candidate, index) => ({
       candidate,
       index,
-      score: getCandidatePriorityScore(candidate, getCandidateLine(lines, candidate.line, range))
+      score: getCandidatePriorityScore(candidate, getLineText(lines, range, candidate.line))
     }))
     .sort((left, right) => right.score - left.score || left.index - right.index)
     .map((item) => item.candidate);
 }
 
-export function selectHintsForLineBudget(
+/** Resolution preserves priority order, so each line can take its first distinct matches. */
+export function groupPrioritizedHints(
   hints: readonly PrioritizedHint[],
-  lines: readonly string[],
-  maxHintsPerLine?: number,
-  range?: LineRange
-): PrioritizedHint[] {
-  if (!maxHintsPerLine || maxHintsPerLine < 1) {
-    return [...hints];
-  }
-
-  const byLine = new Map<number, Array<{ hint: PrioritizedHint; index: number; score: number }>>();
-  hints.forEach((hint, index) => {
-    const lineHints = byLine.get(hint.line) ?? [];
-    lineHints.push({
-      hint,
-      index,
-      score: getCandidatePriorityScore(hint.candidate, getCandidateLine(lines, hint.line, range))
-    });
-    byLine.set(hint.line, lineHints);
-  });
-
-  const selected = new Set<number>();
-  for (const lineHints of byLine.values()) {
-    if (lineHints.length <= maxHintsPerLine) {
-      lineHints.forEach((item) => selected.add(item.index));
+  maxPerLine = Infinity,
+  dedupe = true
+): PrioritizedHint[][] {
+  const byLine = new Map<number, PrioritizedHint[]>();
+  for (const hint of hints) {
+    const group = byLine.get(hint.line);
+    if (!group) {
+      byLine.set(hint.line, [hint]);
       continue;
     }
-
-    lineHints
-      .slice()
-      .sort((left, right) => right.score - left.score || left.index - right.index)
-      .slice(0, maxHintsPerLine)
-      .forEach((item) => selected.add(item.index));
+    const duplicate = dedupe ? group.find((other) => other.label === hint.label) : undefined;
+    if (duplicate) {
+      if (!duplicate.location && hint.location) duplicate.location = hint.location;
+    } else if (group.length < maxPerLine) {
+      group.push(hint);
+    }
   }
-
-  return hints
-    .map((hint, index) => ({ hint, index }))
-    .filter((item) => selected.has(item.index))
-    .sort((left, right) => {
-      const leftScore = getCandidatePriorityScore(
-        left.hint.candidate,
-        getCandidateLine(lines, left.hint.line, range)
-      );
-      const rightScore = getCandidatePriorityScore(
-        right.hint.candidate,
-        getCandidateLine(lines, right.hint.line, range)
-      );
-      if (left.hint.line !== right.hint.line) {
-        return left.hint.line - right.hint.line;
-      }
-      return rightScore - leftScore || left.index - right.index;
-    })
-    .map((item) => item.hint);
-}
-
-function getCandidateLine(lines: readonly string[], lineNumber: number, range?: LineRange): string {
-  if (range) {
-    return getLineText(lines, range, lineNumber);
-  }
-
-  return lines[lineNumber] ?? '';
+  return [...byLine.values()].sort((a, b) => a[0].line - b[0].line);
 }
 
 export function classifyCandidate(candidate: SymbolCandidate, line: string): CandidateRole {

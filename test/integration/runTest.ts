@@ -7,6 +7,7 @@ async function main(): Promise<void> {
   const fixtureWorkspacePath = resolve(extensionDevelopmentPath, 'test/integration/fixtures/workspace');
 
   await runTests({
+    vscodeExecutablePath: process.env.VSCODE_EXECUTABLE_PATH,
     extensionDevelopmentPath,
     extensionTestsPath,
     launchArgs: [

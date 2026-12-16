@@ -17,6 +17,7 @@ export function findGoDefinitionLine(
   options?: FindDefinitionLineOptions
 ): { line: number; character: number } | undefined {
   const wordPattern = escapeRegExp(word);
+  const blockMember = new RegExp(`^\\s*${wordPattern}\\b`);
   const declarationPatterns = [
     new RegExp(`^\\s*(?:const|var|type)\\s+${wordPattern}\\b`),
     new RegExp(`^\\s*func\\s+(?:\\([^)]*\\)\\s*)?${wordPattern}\\s*\\(`)
@@ -54,7 +55,7 @@ export function findGoDefinitionLine(
     }
 
     const isDeclaration = declarationPatterns.some((pattern) => pattern.test(text));
-    const isBlockMember = blockDeclaration !== undefined && new RegExp(`^\\s*${wordPattern}\\b`).test(text);
+    const isBlockMember = blockDeclaration !== undefined && blockMember.test(text);
     if (!isDeclaration && !isBlockMember) {
       continue;
     }

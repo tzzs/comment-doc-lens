@@ -48,7 +48,7 @@ It is useful for:
 - Keeping inline hints short, display-only, and easy to ignore when you do not need them.
 - Checking whether the current language service can provide useful documentation.
 
-Hints are rendered at the end of the source line so they do not split expressions in the middle of a statement. The default prefix is `// ` and the default summary limit is `120` characters.
+Hints are rendered at the end of the source line so they do not split expressions in the middle of a statement. By default, all summaries on a line share 120 characters, excluding the `// ` prefix.
 
 ## Language Support
 
@@ -104,7 +104,7 @@ Before reporting a missing hint, run `Comment Doc Lens: Show Language Status`, `
 | `commentDocLens.maxHintsPerRequest` | Limit hints produced for one inlay-hint request. |
 | `commentDocLens.maxHintsPerLine` | Limit same-line hints after candidate priority ranking. |
 | `commentDocLens.maxLineLength` | Skip long generated or minified lines. |
-| `commentDocLens.maxHintLength` | Maximum characters for the inline summary. Longer documentation is summarized at sentence boundaries with an ellipsis; the full text stays available in the tooltip. |
+| `commentDocLens.maxHintLength` | Shared character limit for one line of hints, including symbol names and separators. The prefix is excluded. |
 | `commentDocLens.maxHintLines` | Maximum documentation lines considered for the inline summary. The first paragraph of the documentation is preferred. |
 | `commentDocLens.minimumDocumentationWords` | Suppress very short low-signal summaries. |
 | `commentDocLens.minIdentifierLength` | Ignore very short identifiers unless documentation has a definition location. |
@@ -115,7 +115,9 @@ Before reporting a missing hint, run `Comment Doc Lens: Show Language Status`, `
 | `commentDocLens.hintPrefix` | Customize the displayed prefix before summaries. |
 | `commentDocLens.enableHintInteractions` | Opt into inlay-hint tooltips and definition locations. |
 
-When several documented symbols appear on one line, Comment Doc Lens ranks call targets and business-value member references before neutral references. It still shows different summaries together until the same-line limit is reached.
+Call targets and members take priority on crowded lines. For example, `formatState(Paid)` can show `// formatState: Formats the state for the order list. | Paid: Paid in full.`. Short summaries leave room for longer ones. An ellipsis marks a shortened summary and `+1` indicates one folded symbol.
+
+With `commentDocLens.enableHintInteractions` enabled, hover over a symbol’s summary for full documentation or follow its own definition when available. Hover over `+N` to read the folded descriptions. Interactions are off by default.
 
 ## Known Limits
 
@@ -139,7 +141,7 @@ npm test
 npm run package
 ```
 
-Run `npm run test:integration` when the local VS Code/Electron host is available.
+Run `npm run test:integration` when a VS Code/Electron host is available. Set `VSCODE_EXECUTABLE_PATH` to use an installed executable. Run `COMMENT_DOC_LENS_BENCHMARK=1 npm run test:integration` separately to measure TypeScript requests after language service warm-up. It reports the median and p95 for 15 cold provider calls, 500 identical warm calls, and 50 warm editor commands. The command includes host round trips. Neither timing includes screen painting.
 
 ## Links
 
