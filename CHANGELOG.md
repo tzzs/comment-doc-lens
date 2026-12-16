@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0](https://github.com/tzzs/comment-doc-lens/compare/comment-doc-lens-v0.7.0...comment-doc-lens-v0.8.0) (2026-12-16)
+
+### Inline documentation
+
+* Summaries on a line now share the configured length limit. Longer summaries use an ellipsis and folded symbols appear as `+N`. Markdown links and emoji stay readable. ([#50](https://github.com/tzzs/comment-doc-lens/pull/50))
+* Enable `commentDocLens.enableHintInteractions` to read full documentation on hover and jump to each visible symbol’s own definition. Hints remain display-only by default.
+* Toggle hints with Ctrl+Alt+D (Cmd+Alt+D on macOS). Workspace diagnosis now reports progress and supports cancellation. ([#47](https://github.com/tzzs/comment-doc-lens/pull/47))
+
+### Performance and reliability
+
+* Reuse repeated requests for unchanged ranges, share pending lookups, resolve grouped details concurrently and stop reading lines once the scan budget is reached.
+* Refresh stale documentation after edits and retry incomplete results during language-service startup.
+
+Desktop VS Code remains the supported host. The web entry point is still unverified.
+
 ## [0.7.0](https://github.com/tzzs/comment-doc-lens/compare/comment-doc-lens-v0.6.3...comment-doc-lens-v0.7.0) (2026-08-17)
 
 
