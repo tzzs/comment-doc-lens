@@ -1154,3 +1154,63 @@ test('limits crowded same-line hints without hiding method plus enum pairs', asy
 
   assert.deepEqual(hints.map((hint) => hint.label), ['// format: doc for format | Paid: doc for Paid']);
 });
+
+test('grouped summaries share one line budget and retain full details', async () => {
+  const input = {
+    lines: ['format(Order.Paid);'],
+    range: { startLine: 0, endLineInclusive: 0 },
+    languageId: 'typescript', documentUri: 'file:///order.ts', documentVersion: 1,
+    config: {
+      enabled: true, languages: ['typescript'], maxHintsPerRequest: 80, maxHintsPerLine: 3,
+      minIdentifierLength: 2, preferPropertyTail: true, maxHintLength: 52, maxHintLines: 2,
+      dedupeLineHints: true, resolveTimeoutMs: 750
+    },
+    resolver: { resolve: async (candidate: { word: string }) => ({
+      source: 'hover' as const, fullText: candidate.word === 'Paid'
+        ? 'Paid order.' : 'Formats the order status shown on the customer checkout page.'
+    }) },
+    includeCandidateData: true
+  };
+  const [hint] = await buildCommentHints(input);
+  assert.ok(hint.label.length <= 55, hint.label);
+  assert.match(hint.label, /^\/\/ format: Formats the order… \| Paid: Paid order\.$/);
+  assert.ok(hint.tooltip.includes('customer checkout page.'));
+  const [small] = await buildCommentHints({ ...input, config: { ...input.config, maxHintLength: 20 } });
+  assert.ok(small.label.length <= 23, small.label);
+  assert.ok(small.label.endsWith('+1'));
+  assert.equal(small.candidates?.length, 2);
+});
+
+test('a timeout does not hide ready candidates later in the queue', async () => {
+  const hints = await buildCommentHints({
+    lines: ['one + two + three + four + ready;'],
+    range: { startLine: 0, endLineInclusive: 0 },
+    languageId: 'typescript', documentUri: 'file:///order.ts', documentVersion: 1,
+    config: {
+      enabled: true, languages: ['typescript'], maxHintsPerRequest: 5,
+      minIdentifierLength: 2, preferPropertyTail: true, maxHintLength: 120, maxHintLines: 2,
+      dedupeLineHints: true, resolveTimeoutMs: 5
+    },
+    resolver: { resolve: async (candidate) => candidate.word === 'ready'
+      ? { source: 'hover', fullText: 'Ready now.' }
+      : new Promise<undefined>(() => {}) }
+  });
+  assert.deepEqual(hints.map((hint) => hint.label), ['// Ready now.']);
+});
+
+test('grouping respects the final word threshold after shortening', async () => {
+  const [group] = await buildCommentHints({
+    lines: ['format(Order.Paid);'],
+    range: { startLine: 0, endLineInclusive: 0 },
+    languageId: 'typescript', documentUri: 'file:///order.ts', documentVersion: 1,
+    config: {
+      enabled: true, languages: ['typescript'], maxHintsPerRequest: 5,
+      minIdentifierLength: 2, preferPropertyTail: true, maxHintLength: 37, maxHintLines: 2,
+      dedupeLineHints: true, resolveTimeoutMs: 750, minimumDocumentationWords: 2
+    },
+    resolver: { resolve: async (candidate) => ({
+      source: 'hover', fullText: candidate.word === 'format' ? 'Processing order.' : 'Settlement pending.'
+    }) }
+  });
+  assert.match(group.label, /Processing order\. \+1$/);
+});

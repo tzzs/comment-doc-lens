@@ -55,8 +55,21 @@ export interface DocumentationResolverOptions {
   minimumDocumentationWords?: number;
 }
 
+interface CacheEntry {
+  documentUri: string;
+  definitionUri?: string;
+  promise: Promise<ResolvedDocumentation | undefined>;
+  summaryOnly: boolean;
+  details?: { promise: CacheEntry['promise']; expiresAt: number };
+  expiresAt: number;
+}
+
+// A missing provider during project startup must not hide documentation indefinitely.
+export const MISS_TTL_MS = 2000;
+const PENDING_TTL_MS = 10000;
+
 export class DocumentationResolver {
-  private readonly cache = new Map<string, ResolvedDocumentation | undefined>();
+  private readonly cache = new Map<string, CacheEntry>();
   private options: DocumentationResolverOptions;
 
   constructor(
@@ -70,15 +83,10 @@ export class DocumentationResolver {
     this.cache.clear();
   }
 
-  /**
-   * Drops cached results whose documentation lives in `documentUri`. Cache keys
-   * only carry the reference-site uri and version, so edits to a definition
-   * file would otherwise leave other files' hints stale until a manual
-   * refresh. Same-file entries are version-keyed and self-invalidate.
-   */
   invalidateDocument(documentUri: string): void {
-    for (const [key, result] of this.cache) {
-      if (result?.location?.uri === documentUri) {
+    for (const [key, entry] of this.cache) {
+      // A pending lookup, miss or hover-only result has no known dependency.
+      if (!entry.definitionUri || entry.documentUri === documentUri || entry.definitionUri === documentUri) {
         this.cache.delete(key);
       }
     }
@@ -89,59 +97,114 @@ export class DocumentationResolver {
     this.clearCache();
   }
 
-  async resolve(
+  resolve(
     candidate: SymbolCandidate,
     documentUri = '',
     documentVersion = 0,
     languageAdapter?: LanguageAdapter
   ): Promise<ResolvedDocumentation | undefined> {
-    const cacheKey = this.getCacheKey('full', candidate, documentUri, documentVersion);
-    if (this.cache.has(cacheKey)) {
-      return this.cache.get(cacheKey);
-    }
-
-    const location = await this.lookup.getDefinitionLocation(candidate, documentUri, languageAdapter);
-    const result = this.isLocalDeclaration(location, documentUri)
-      ? await this.resolveLocalDeclaration(location!, candidate, documentUri, languageAdapter)
-      : await this.resolveExternalSymbol(candidate, documentUri, location, languageAdapter);
-    return this.setCache(cacheKey, result);
+    return this.lookupCached(candidate, documentUri, documentVersion, languageAdapter, false);
   }
 
-  async resolveSummary(
+  resolveSummary(
     candidate: SymbolCandidate,
     documentUri = '',
     documentVersion = 0,
     languageAdapter?: LanguageAdapter
   ): Promise<ResolvedDocumentation | undefined> {
-    const cacheKey = this.getCacheKey('summary', candidate, documentUri, documentVersion);
-    if (this.cache.has(cacheKey)) {
-      return this.cache.get(cacheKey);
-    }
+    // Source adapters must validate declaration provenance even for summaries (#44).
+    return this.lookupCached(candidate, documentUri, documentVersion, languageAdapter, !languageAdapter?.sourceComment);
+  }
 
-    // Languages without a source-comment strategy treat the reference hover as
-    // authoritative, so the lightweight path is safe and cheap.
-    if (!languageAdapter?.sourceComment) {
-      const reference = await this.lookup.getHoverDocumentation(candidate, documentUri);
-      const referenceText = this.toUsableText(reference.lines, languageAdapter);
-      if (referenceText) {
-        const result: ResolvedDocumentation = {
-          fullText: referenceText,
-          source: 'hover',
-          range: reference.range
-        };
-        this.setCache(cacheKey, result);
-        this.setCache(this.getCacheKey('full', candidate, documentUri, documentVersion), result);
-        return result;
+  private lookupCached(
+    candidate: SymbolCandidate,
+    documentUri: string,
+    version: number,
+    adapter: LanguageAdapter | undefined,
+    summaryOnly: boolean
+  ): Promise<ResolvedDocumentation | undefined> {
+    const key = [documentUri, adapter?.languageIds[0], version, candidate.line,
+      candidate.startCharacter, candidate.endCharacter, candidate.word].join(':');
+    const existing = this.cache.get(key);
+    const now = Date.now();
+    if (existing && now < existing.expiresAt) {
+      this.cache.delete(key);
+      this.cache.set(key, existing);
+      if (!summaryOnly && existing.summaryOnly) {
+        return this.loadDetails(existing, candidate, adapter, now);
       }
+      return existing.promise;
     }
 
-    // Source-fallback languages keep the source declaration comment as the
-    // primary documentation source, so their summary path must run the same
-    // provenance validation as full resolution instead of trusting the
-    // reference hover blindly (Issue #44).
-    const result = await this.resolve(candidate, documentUri, documentVersion, languageAdapter);
-    this.setCache(cacheKey, result);
-    return result;
+    const promise = this.lookupDocumentation(candidate, documentUri, adapter, summaryOnly);
+    const entry: CacheEntry = { documentUri, promise, summaryOnly, expiresAt: now + PENDING_TTL_MS };
+    entry.promise = this.track(key, entry, promise);
+    this.cache.set(key, entry);
+    if (this.options.maxCacheEntries && this.cache.size > this.options.maxCacheEntries) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
+    return entry.promise;
+  }
+
+  // Keep the hover usable while a definition request is pending, even if it stalls.
+  private loadDetails(
+    entry: CacheEntry,
+    candidate: SymbolCandidate,
+    adapter: LanguageAdapter | undefined,
+    now: number
+  ): CacheEntry['promise'] {
+    if (entry.details && now < entry.details.expiresAt) return entry.details.promise;
+    const promise = entry.promise.then(async (result) => {
+      if (!result || result.location) return result;
+      const location = await this.lookup.getDefinitionLocation(candidate, entry.documentUri, adapter);
+      if (location && entry.details?.promise === promise) {
+        entry.definitionUri = location.uri;
+        entry.details.expiresAt = Infinity;
+      }
+      return location ? { ...result, location } : result;
+    });
+    entry.details = { promise, expiresAt: now + PENDING_TTL_MS };
+    promise.catch(() => {
+      if (entry.details?.promise === promise) entry.details = undefined;
+    });
+    return promise;
+  }
+
+  private async track(key: string, entry: CacheEntry, promise: CacheEntry['promise']): Promise<ResolvedDocumentation | undefined> {
+    try {
+      const result = await promise;
+      // Mutate only this entry. An edit or refresh may have evicted it during the lookup.
+      entry.definitionUri = result?.location?.uri;
+      entry.expiresAt = result ? Infinity : Date.now() + MISS_TTL_MS;
+      return result;
+    } catch (error) {
+      if (this.cache.get(key) === entry) this.cache.delete(key);
+      throw error;
+    }
+  }
+
+  private async lookupDocumentation(
+    candidate: SymbolCandidate,
+    documentUri: string,
+    adapter: LanguageAdapter | undefined,
+    summaryOnly: boolean
+  ): Promise<ResolvedDocumentation | undefined> {
+    if (summaryOnly) {
+      const reference = await this.lookup.getHoverDocumentation(candidate, documentUri);
+      const fullText = this.toUsableText(reference.lines, adapter);
+      if (fullText) return { fullText, source: 'hover', range: reference.range };
+
+      const location = await this.lookup.getDefinitionLocation(candidate, documentUri, adapter);
+      if (!location) return undefined;
+      // Reference already failed and there is no source-comment strategy.
+      return this.definitionHover(location, adapter);
+    }
+
+    const location = await this.lookup.getDefinitionLocation(candidate, documentUri, adapter);
+    return location && documentUri && location.uri === documentUri
+      ? this.resolveLocalDeclaration(location, candidate, documentUri, adapter)
+      : this.resolveExternalSymbol(candidate, documentUri, location, adapter);
   }
 
   private async resolveLocalDeclaration(
@@ -169,6 +232,13 @@ export class DocumentationResolver {
       return { fullText: referenceText, source: 'hover', location, range: reference.range };
     }
 
+    return this.definitionHover(location, languageAdapter);
+  }
+
+  private async definitionHover(
+    location: LocationLike,
+    languageAdapter?: LanguageAdapter
+  ): Promise<ResolvedDocumentation | undefined> {
     const definition = await this.lookup.getHoverDocumentationAtLocation(location);
     const definitionText = this.toUsableText(definition.lines, languageAdapter);
     return definitionText
@@ -200,21 +270,14 @@ export class DocumentationResolver {
       return undefined;
     }
 
-    const definition = await this.lookup.getHoverDocumentationAtLocation(location);
-    const definitionText = this.toUsableText(definition.lines, languageAdapter);
-    if (definitionText) {
-      return { fullText: definitionText, source: 'fallback', location, range: definition.range };
-    }
+    const fallback = await this.definitionHover(location, languageAdapter);
+    if (fallback) return fallback;
 
     const sourceComments = await this.lookup.getDefinitionSourceComments(location, candidate, languageAdapter);
     const sourceText = this.toUsableText(sourceComments, languageAdapter);
     return sourceText
       ? { fullText: sourceText, source: 'source-comment', location }
       : undefined;
-  }
-
-  private isLocalDeclaration(location: LocationLike | undefined, documentUri: string): boolean {
-    return Boolean(location && documentUri && location.uri === documentUri);
   }
 
   private async hasTrailingComment(
@@ -241,35 +304,5 @@ export class DocumentationResolver {
       this.options.minimumDocumentationWords ?? 1,
       languageAdapter?.documentationQuality?.minimumWords ?? 1
     );
-  }
-
-  private setCache(cacheKey: string, result: ResolvedDocumentation | undefined): ResolvedDocumentation | undefined {
-    this.cache.set(cacheKey, result);
-    const maxCacheEntries = this.options.maxCacheEntries;
-    if (!maxCacheEntries || this.cache.size <= maxCacheEntries) {
-      return result;
-    }
-
-    const oldestKey = this.cache.keys().next().value;
-    if (oldestKey) {
-      this.cache.delete(oldestKey);
-    }
-    return result;
-  }
-
-  private getCacheKey(
-    kind: 'full' | 'summary',
-    candidate: SymbolCandidate,
-    documentUri: string,
-    documentVersion: number
-  ): string {
-    return [
-      kind,
-      documentUri,
-      documentVersion,
-      candidate.line,
-      candidate.startCharacter,
-      candidate.endCharacter
-    ].join(':');
   }
 }

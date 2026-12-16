@@ -254,7 +254,7 @@ test('produces no hint when source comments cannot be read', async () => {
   assert.equal(result, undefined);
 });
 
-test('resolveSummary populates the full cache entry for later resolve reuse', async () => {
+test('full resolution reuses the summary and loads its missing definition once', async () => {
   let hoverCalls = 0;
   let definitionCalls = 0;
   const lookup: DocumentationLookup = {
@@ -279,8 +279,10 @@ test('resolveSummary populates the full cache entry for later resolve reuse', as
 
   const resolved = await resolver.resolve(statusCandidate, 'file:///order.ts', 3);
   assert.equal(resolved?.fullText, 'Paid order status.');
+  assert.equal(resolved?.location?.uri, 'file:///status.ts');
+  await resolver.resolve(statusCandidate, 'file:///order.ts', 3);
   assert.equal(hoverCalls, 1);
-  assert.equal(definitionCalls, 0);
+  assert.equal(definitionCalls, 1);
 });
 
 test('caches repeated lookups by document version and candidate position', async () => {
@@ -534,4 +536,64 @@ test('keeps language server documentation for external go symbols despite traili
   assert.equal(result?.fullText, 'External library returns the formatted status.');
   assert.equal(result?.source, 'hover');
   assert.deepEqual(result?.location, { uri: 'file:///lib.go', line: 0, character: 4 });
+});
+test('overlapping lookups share a pending result and stale completions cannot overwrite refresh', async () => {
+  let calls = 0;
+  let finish!: (value: { lines: string[] }) => void;
+  const delayed = new Promise<{ lines: string[] }>((resolve) => { finish = resolve; });
+  const resolver = createResolver({
+    ...createLookup(),
+    getHoverDocumentation: async () => ++calls === 1 ? delayed : { lines: ['New docs'] }
+  });
+  const first = resolver.resolveSummary(statusCandidate);
+  const second = resolver.resolveSummary(statusCandidate);
+  assert.equal(calls, 1);
+  resolver.clearCache();
+  assert.equal((await resolver.resolveSummary(statusCandidate))?.fullText, 'New docs');
+  finish({ lines: ['Old docs'] });
+  await Promise.all([first, second]);
+  assert.equal((await resolver.resolveSummary(statusCandidate))?.fullText, 'New docs');
+});
+
+test('summary misses do not query the same reference twice and retry after edits', async () => {
+  let calls = 0;
+  const resolver = createResolver({
+    ...createLookup(),
+    getHoverDocumentation: async () => ({ lines: ++calls === 1 ? [] : ['New documentation'] })
+  });
+  assert.equal(await resolver.resolveSummary(statusCandidate, 'file:///use.ts'), undefined);
+  assert.equal(calls, 1);
+  resolver.invalidateDocument('file:///definition.ts');
+  assert.equal((await resolver.resolveSummary(statusCandidate, 'file:///use.ts'))?.fullText, 'New documentation');
+});
+
+test('evicts failed lookups and shares one cache slot across summary and full requests', async () => {
+  let calls = 0;
+  const resolver = createResolver({
+    ...createLookup(),
+    getHoverDocumentation: async () => {
+      if (++calls === 1) throw new Error('unavailable');
+      return { lines: ['Useful docs'] };
+    }
+  }, { maxCacheEntries: 1 });
+  await assert.rejects(resolver.resolveSummary(statusCandidate), /unavailable/);
+  await resolver.resolveSummary(statusCandidate);
+  await resolver.resolve(statusCandidate);
+  await resolver.resolveSummary(statusCandidate);
+  assert.equal(calls, 2);
+});
+
+test('a stalled location lookup cannot block an already cached summary', async () => {
+  let finish!: (value: undefined) => void;
+  const definition = new Promise<undefined>((resolve) => { finish = resolve; });
+  const resolver = createResolver({
+    ...createLookup({ hoverLines: ['Ready docs.'] }),
+    getDefinitionLocation: async () => definition
+  });
+  const summary = resolver.resolveSummary(statusCandidate);
+  await summary;
+  const full = resolver.resolve(statusCandidate);
+  assert.equal(resolver.resolveSummary(statusCandidate), summary);
+  finish(undefined);
+  assert.equal((await full)?.fullText, 'Ready docs.');
 });

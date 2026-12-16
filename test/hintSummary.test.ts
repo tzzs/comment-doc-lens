@@ -87,3 +87,23 @@ test('avoids breaking inside a markdown link when character-truncating', () => {
   assert.ok(summary.endsWith(ELLIPSIS));
   assert.ok(summary.length <= 40);
 });
+
+test('keeps sentence spacing, decimals, inline code and URLs intact', () => {
+  const policy = { maxLines: 1, maxCharacters: 28 };
+  assert.equal(summarizeDocumentation('First. Second. More words than fit here.', policy), 'First. Second.…');
+  assert.equal(summarizeDocumentation('Use v1.2 with `order.total` for checkout.', policy), 'Use v1.2 with order.total…');
+  assert.equal(summarizeDocumentation('See https://example.com/reference/long/path for details.', policy), 'See…');
+});
+
+test('keeps grapheme clusters whole when truncating dense labels', () => {
+  const text = '订单👩‍💻状态更新完成';
+  assert.equal(summarizeDocumentation(text, { maxCharacters: 6, maxLines: 1 }), '订单…');
+  assert.equal(summarizeDocumentation('abcdef', { maxCharacters: 1, maxLines: 1 }), '…');
+});
+
+test('renders readable text in place of Markdown markup without splitting links', () => {
+  assert.equal(summarizeDocumentation('The **`console.log()`** method writes [output](https://example.org).', DEFAULT_POLICY),
+    'The console.log() method writes output.');
+  assert.equal(summarizeDocumentation('See [API reference documentation](https://example.com)', { maxLines: 1, maxCharacters: 20 }),
+    'See API reference…');
+});

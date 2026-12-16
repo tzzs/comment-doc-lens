@@ -186,17 +186,16 @@ const LANGUAGE_KEYWORDS: Readonly<Record<string, ReadonlySet<string>>> = {
   ])
 };
 
-/**
- * `lines` is indexed relative to the range (index 0 is `range.startLine`),
- * while `lineNumber` is an absolute document line number. Callers producing
- * `lines` must slice from `range.startLine` so both conventions cannot mix.
- */
-export function getLineText(lines: readonly string[], range: LineRange, lineNumber: number): string {
-  return lines[lineNumber - range.startLine] ?? '';
+/** Arrays start at range.startLine. Lazy readers take absolute document line numbers. */
+export type RangeLines = readonly string[] | ((lineNumber: number) => string);
+
+export function getLineText(lines: RangeLines, range: LineRange | undefined, lineNumber: number): string {
+  if (typeof lines === 'function') return lines(lineNumber);
+  return lines[lineNumber - (range?.startLine ?? 0)] ?? '';
 }
 
 export function scanCandidateSymbols(
-  lines: readonly string[],
+  lines: RangeLines,
   range: LineRange,
   languageId: string,
   maxCandidates: number,
@@ -206,6 +205,7 @@ export function scanCandidateSymbols(
   let inBlockComment = false;
 
   for (let lineNumber = range.startLine; lineNumber <= range.endLineInclusive; lineNumber++) {
+    if (candidates.length >= maxCandidates) break;
     const line = getLineText(lines, range, lineNumber);
     if (line.length > maxLineLength) {
       continue;

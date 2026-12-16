@@ -85,7 +85,7 @@ test('reports unknown when probes time out', async () => {
     timeoutMs: 1,
     probe: {
       isExtensionInstalled: async () => true,
-      hasHover: async () => new Promise((resolve) => setTimeout(() => resolve(true), 20)),
+      hasHover: async () => new Promise<boolean>(() => {}),
       hasDefinition: async () => true
     }
   });
@@ -227,7 +227,7 @@ test('does not cache timed-out results so a later evaluation gets a fresh status
       isExtensionInstalled: async () => true,
       hasHover: async () => {
         probeCalls += 1;
-        return new Promise((resolve) => setTimeout(() => resolve(true), 20));
+        return probeCalls === 1 ? new Promise<boolean>(() => {}) : true;
       },
       hasDefinition: async () => true
     },
@@ -247,7 +247,7 @@ test('does not cache timed-out results so a later evaluation gets a fresh status
   // A cached 'unknown' would return the original promise without re-probing;
   // our fix drops failed results, so a second evaluation reaches the probe again.
   const second = await timeline.evaluate(input);
-  assert.equal(second.state, 'unknown');
+  assert.equal(second.state, 'ready');
   assert.equal(probeCalls, 2);
 });
 
@@ -348,3 +348,22 @@ function probe(options: {
     hasDefinition: async () => options.definitionAvailable
   };
 }
+
+
+test('a rejected health probe can be retried without manual refresh', async () => {
+  let calls = 0;
+  const service = new LanguageHealthService({
+    isExtensionInstalled: async () => true,
+    hasHover: async () => {
+      if (++calls === 1) throw new Error('index unavailable');
+      return true;
+    },
+    hasDefinition: async () => true
+  });
+  const input = {
+    languageId: 'go', adapter: goLanguageAdapter, documentUri: 'file:///order.go',
+    position: { line: 1, character: 4 }
+  };
+  await assert.rejects(service.evaluate(input), /index unavailable/);
+  assert.equal((await service.evaluate(input)).state, 'ready');
+});

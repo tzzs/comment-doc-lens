@@ -170,3 +170,13 @@ test('scans property chains and jsx identifiers without treating tags as comment
     ['label', 'order', 'status', 'displayName', 'view', 'StatusBadge', 'status', 'order', 'status']
   );
 });
+
+test('stops reading a large range as soon as the scan budget is filled', () => {
+  const reads: number[] = [];
+  const candidates = scanCandidateSymbols((line) => {
+    reads.push(line);
+    return 'symbol';
+  }, { startLine: 32, endLineInclusive: 100000 }, 'typescript', 2);
+  assert.deepEqual(candidates.map((candidate) => candidate.line), [32, 33]);
+  assert.deepEqual(reads, [32, 33]);
+});

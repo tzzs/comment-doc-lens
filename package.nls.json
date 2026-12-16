@@ -11,7 +11,7 @@
   "commentDocLens.configuration.languageOverrides.description": "Per-language Comment Doc Lens settings keyed by VS Code language identifier. For example: { \"python\": { \"enabled\": false } }.",
   "commentDocLens.configuration.languageOverrides.enabled.description": "Enable or disable Comment Doc Lens for this language.",
   "commentDocLens.configuration.maxLineLength.description": "Maximum source line length scanned for candidate symbols. Longer lines are skipped to avoid expensive lookups in generated or minified files.",
-  "commentDocLens.configuration.maxHintLength.description": "Maximum number of characters for the inline documentation summary.",
+  "commentDocLens.configuration.maxHintLength.description": "Maximum characters shared by all summaries on a line, including symbol names and separators but excluding the prefix.",
   "commentDocLens.configuration.maxHintLines.description": "Maximum number of documentation lines considered for the inline summary. The first paragraph of the documentation is preferred; longer text is summarized at sentence boundaries with an ellipsis.",
   "commentDocLens.configuration.maxHintsPerRequest.description": "Maximum number of hints produced per inlay hint request.",
   "commentDocLens.configuration.maxHintsPerLine.description": "Maximum inline documentation hints shown on one source line after candidate priority ranking.",
@@ -22,5 +22,5 @@
   "commentDocLens.configuration.resolveTimeoutMs.description": "Maximum time in milliseconds to wait for a single documentation lookup.",
   "commentDocLens.configuration.maxCacheEntries.description": "Maximum number of cached documentation lookup results.",
   "commentDocLens.configuration.hintPrefix.description": "Prefix displayed before each inline documentation summary.",
-  "commentDocLens.configuration.enableHintInteractions.description": "Enable inlay hint label tooltips and definition locations when documentation lookup provides them. Details are resolved lazily when VS Code asks for them."
+  "commentDocLens.configuration.enableHintInteractions.description": "Show a tooltip with full documentation for each summary and folded +N group. Each visible symbol links to its definition when available."
 }

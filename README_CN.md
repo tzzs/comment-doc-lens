@@ -48,7 +48,7 @@ Comment Doc Lens 会扫描当前可见的标识符，调用 VS Code 当前语言
 - 保持提示短小、只展示信息，并且默认不附带跳转交互。
 - 检查当前语言服务是否能提供可用文档。
 
-提示默认显示在行尾，避免插入到表达式中间。默认前缀是 `// `，默认摘要长度上限是 `120` 个字符。
+提示默认显示在行尾，避免插入到表达式中间。同一行的所有摘要默认共享 120 个字符，前缀 `// ` 不计入上限。
 
 ## 语言支持
 
@@ -104,7 +104,7 @@ Comment Doc Lens 目前在桌面版 VS Code 上运行。扩展声明了 `browser
 | `commentDocLens.maxHintsPerRequest` | 限制单次 inlay hint 请求生成的提示数量。 |
 | `commentDocLens.maxHintsPerLine` | 候选优先级排序后，限制同一行展示的提示数量。 |
 | `commentDocLens.maxLineLength` | 跳过过长的生成代码或压缩代码行。 |
-| `commentDocLens.maxHintLength` | 行内摘要的最大字符数。更长的文档会在句子边界处摘要并附加省略号；完整内容仍在 tooltip 中可用。 |
+| `commentDocLens.maxHintLength` | 每行提示的总字符上限，包含符号名和分隔符，不含前缀。 |
 | `commentDocLens.maxHintLines` | 行内摘要最多考虑的文档行数。优先使用文档第一段。 |
 | `commentDocLens.minimumDocumentationWords` | 过滤过短、低信号的摘要。 |
 | `commentDocLens.minIdentifierLength` | 忽略过短标识符，除非文档带有定义位置。 |
@@ -115,7 +115,9 @@ Comment Doc Lens 目前在桌面版 VS Code 上运行。扩展声明了 `browser
 | `commentDocLens.hintPrefix` | 自定义摘要前缀。 |
 | `commentDocLens.enableHintInteractions` | 可选开启 inlay hint tooltip 和定义位置跳转。 |
 
-当同一行出现多个有文档的符号时，Comment Doc Lens 会优先保留调用目标和业务语义更强的成员引用，再保留普通引用。不同摘要仍可同时展示，直到达到同一行数量上限。
+同一行有多个符号时，优先显示调用目标和成员。例如，`formatState(Paid)` 可以显示为 `// formatState: 格式化订单列表中的状态。 | Paid: 已付清。`。短摘要会把剩余空间留给长摘要。`…` 表示摘要已截短，`+1` 表示还折叠了一条说明。
+
+开启 `commentDocLens.enableHintInteractions` 后，悬停在各段摘要上可以阅读完整文档。语言服务提供定义位置时，可以从对应摘要跳转。悬停在 `+N` 上可以查看折叠的说明。交互默认关闭。
 
 ## 已知限制
 
@@ -139,7 +141,7 @@ npm test
 npm run package
 ```
 
-本地 VS Code/Electron host 可用时，再运行 `npm run test:integration`。
+本地 VS Code/Electron 宿主可用时，运行 `npm run test:integration`。可通过 `VSCODE_EXECUTABLE_PATH` 指定已安装的可执行文件。单独运行 `COMMENT_DOC_LENS_BENCHMARK=1 npm run test:integration` 可在 TypeScript 服务预热后测量 15 次清空插件缓存的请求、500 次同一范围的重复请求和 50 次编辑器命令，输出中位数和 P95。编辑器命令包含宿主间通信，所有计时均不含屏幕绘制。
 
 ## 链接
 

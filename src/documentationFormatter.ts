@@ -235,5 +235,5 @@ export function countDocumentationWords(value: string): number {
 }
 
 export function hasMinimumWordCount(value: string, minimumWords: number): boolean {
-  return countDocumentationWords(value) >= minimumWords;
+  return minimumWords === 1 ? /[\p{L}\p{N}_]/u.test(value) : countDocumentationWords(value) >= minimumWords;
 }

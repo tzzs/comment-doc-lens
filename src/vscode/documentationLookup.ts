@@ -45,10 +45,11 @@ export class VscodeDocumentationLookup implements DocumentationLookup {
     }
 
     if ('targetUri' in firstDefinition) {
+      const target = firstDefinition.targetSelectionRange ?? firstDefinition.targetRange;
       return {
         uri: firstDefinition.targetUri.toString(),
-        line: firstDefinition.targetRange.start.line,
-        character: firstDefinition.targetRange.start.character
+        line: target.start.line,
+        character: target.start.character
       };
     }
 

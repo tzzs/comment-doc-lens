@@ -4,15 +4,15 @@ import {
   readCommentDocLensConfig,
   toDiagnosticsSettingsSnapshot,
   toResolverOptions,
-  type ConfigReader
+  type CommentDocLensConfig
 } from './config';
-import { mapWithConcurrency } from './async';
+import { mapWithConcurrency, withTimeout } from './async';
 import {
   DocumentationResolver,
-  type LocationLike,
-  type ResolvedDocumentation
+  MISS_TTL_MS,
+  type LocationLike
 } from './documentationResolver';
-import { buildCommentHints, selectResolvableCandidates } from './hintBuilder';
+import { buildCommentHints, isLanguageEnabled, selectResolvableCandidates } from './hintBuilder';
 import { formatLanguageHealthStatus, LanguageHealthService } from './languageHealth';
 import type { LanguageAdapter } from './languages/languageAdapter';
 import { resolveProbePosition } from './languages/probe';
@@ -23,24 +23,24 @@ import { VscodeLanguageHealthProbe } from './vscode/languageHealthProbe';
 
 const WORKSPACE_DIAGNOSIS_FILE_LIMIT = 40;
 const WORKSPACE_DIAGNOSIS_EXCLUDE = '**/{node_modules,.git,out}/**';
-const DOCUMENT_CHANGE_REFRESH_DELAY_MS = 250;
+const DOCUMENT_CHANGE_REFRESH_DELAY_MS = 120;
 const MAX_INTERACTION_RESOLVES = 4;
 
 export function activate(context: vscode.ExtensionContext): void {
   const outputChannel = vscode.window.createOutputChannel('Comment Doc Lens');
   const diagnostics = new DiagnosticsSession(outputChannel);
   const lookup = new VscodeDocumentationLookup(diagnostics);
-  const configReader = createVscodeConfigReader();
+  let config = readVscodeConfig();
   const resolver = new DocumentationResolver(
     lookup,
-    toResolverOptions(readCommentDocLensConfig(configReader))
+    toResolverOptions(config)
   );
   const languageRegistry = createLanguageRegistry(defaultLanguageAdapters);
   const hintProvider = new CommentDocLensInlayHintProvider(
     resolver,
     languageRegistry,
     diagnostics,
-    configReader
+    config
   );
   const languageHealth = new LanguageHealthService(new VscodeLanguageHealthProbe(diagnostics));
 
@@ -62,9 +62,6 @@ export function activate(context: vscode.ExtensionContext): void {
       const config = vscode.workspace.getConfiguration('commentDocLens');
       const enabled = config.get<boolean>('enabled', true);
       await config.update('enabled', !enabled, vscode.ConfigurationTarget.Global);
-      resolver.clearCache();
-      languageHealth.clearCache();
-      hintProvider.refresh();
       diagnostics.record('info', `Toggled Comment Doc Lens ${enabled ? 'off' : 'on'}.`);
     })
   );
@@ -133,7 +130,7 @@ export function activate(context: vscode.ExtensionContext): void {
         workspaceName: vscode.workspace.name,
         activeDocument: vscode.window.activeTextEditor?.document.uri.toString(),
         activeLanguageId: vscode.window.activeTextEditor?.document.languageId,
-        settings: toDiagnosticsSettingsSnapshot(readCommentDocLensConfig(configReader))
+        settings: toDiagnosticsSettingsSnapshot(config)
       });
       await vscode.env.clipboard.writeText(report);
       diagnostics.record('info', 'Copied diagnostics report for issue.');
@@ -149,7 +146,6 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
 
-      const config = readCommentDocLensConfig(configReader);
       const languageAdapter = languageRegistry.getAdapter(editor.document.languageId);
       const line = editor.selection.active.line;
       const text = editor.document.lineAt(line).text;
@@ -188,27 +184,37 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('commentDocLens')) {
-        resolver.updateOptions(toResolverOptions(readCommentDocLensConfig(configReader)));
+        config = readVscodeConfig();
+        resolver.updateOptions(toResolverOptions(config));
         languageHealth.clearCache();
-        hintProvider.refresh();
+        hintProvider.refresh(config);
       }
     })
   );
 
   let documentChangeRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   context.subscriptions.push(
+    hintProvider,
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      if (document.uri.scheme === 'file' && languageRegistry.getAdapter(document.languageId)) {
+        resolver.invalidateDocument(document.uri.toString());
+        hintProvider.close(document);
+      }
+    }),
     vscode.workspace.onDidChangeTextDocument((event) => {
-      if (event.contentChanges.length === 0) {
+      if (!config.enabled || event.contentChanges.length === 0 || event.document.uri.scheme !== 'file' ||
+          !languageRegistry.getAdapter(event.document.languageId)) {
         return;
       }
 
       resolver.invalidateDocument(event.document.uri.toString());
+      hintProvider.invalidate();
       if (documentChangeRefreshTimer) {
         clearTimeout(documentChangeRefreshTimer);
       }
       documentChangeRefreshTimer = setTimeout(() => {
         documentChangeRefreshTimer = undefined;
-        hintProvider.refresh();
+        hintProvider.notifyChange();
       }, DOCUMENT_CHANGE_REFRESH_DELAY_MS);
     }),
     new vscode.Disposable(() => {
@@ -221,20 +227,64 @@ export function activate(context: vscode.ExtensionContext): void {
 
 export function deactivate(): void {}
 
-class CommentDocLensInlayHintProvider implements vscode.InlayHintsProvider {
+interface DisplayCache {
+  version: number;
+  start: number;
+  end: number;
+  expiresAt: number;
+  hints: vscode.InlayHint[];
+}
+
+export class CommentDocLensInlayHintProvider implements vscode.InlayHintsProvider {
   private readonly emitter = new vscode.EventEmitter<void>();
   private readonly resolveData = new WeakMap<vscode.InlayHint, InlayHintResolveData>();
+  private readonly startedLanguages = new Set<string>();
+  private startupRetry?: ReturnType<typeof setTimeout>;
+  private displayCache = new WeakMap<vscode.TextDocument, DisplayCache>();
   readonly onDidChangeInlayHints = this.emitter.event;
 
   constructor(
     private readonly resolver: DocumentationResolver,
     private readonly languageRegistry: ReturnType<typeof createLanguageRegistry>,
     private readonly diagnostics: DiagnosticsSession,
-    private readonly configReader: ConfigReader
+    private config: CommentDocLensConfig
   ) {}
 
-  refresh(): void {
+  close(document: vscode.TextDocument): void {
+    this.displayCache.delete(document);
+  }
+
+  invalidate(): void {
+    this.displayCache = new WeakMap();
+  }
+
+  notifyChange(): void {
     this.emitter.fire();
+  }
+
+  refresh(config = this.config): void {
+    this.config = config;
+    this.invalidate();
+    this.notifyChange();
+  }
+
+  // The first requests may race language-service registration or project indexing.
+  // Revisit misses once per language after the short negative cache has expired.
+  private retryStartup(languageId: string, incomplete: boolean): void {
+    if (this.startedLanguages.has(languageId)) return;
+    this.startedLanguages.add(languageId);
+    if (!incomplete) return;
+    if (this.startupRetry) clearTimeout(this.startupRetry);
+    this.startupRetry = setTimeout(() => {
+      this.startupRetry = undefined;
+      if (this.config.enabled) this.notifyChange();
+    }, MISS_TTL_MS + 50);
+  }
+
+  dispose(): void {
+    if (this.startupRetry) clearTimeout(this.startupRetry);
+    this.invalidate();
+    this.emitter.dispose();
   }
 
   async provideInlayHints(
@@ -242,108 +292,109 @@ class CommentDocLensInlayHintProvider implements vscode.InlayHintsProvider {
     range: vscode.Range,
     token: vscode.CancellationToken
   ): Promise<vscode.InlayHint[]> {
-    const config = readCommentDocLensConfig(this.configReader);
-    const languageAdapter = this.languageRegistry.getAdapter(document.languageId);
-    if (!languageAdapter) {
-      return [];
+    const config = this.config;
+    if (token.isCancellationRequested || !isLanguageEnabled(config, document.languageId)) return [];
+    const cache = this.displayCache;
+    const documentVersion = document.version;
+    const start = range.start.line;
+    const end = range.end.line;
+    const cached = cache.get(document);
+    if (cached && cached.version === documentVersion && cached.start === start &&
+        cached.end === end && cached.expiresAt > Date.now()) {
+      return cached.hints.slice();
     }
 
-    const documentVersion = document.version;
-    const lines = collectLines(document, range);
+    const languageAdapter = this.languageRegistry.getAdapter(document.languageId);
+    if (!languageAdapter) return [];
+    const documentUri = document.uri.toString();
+    const obsolete = () => token.isCancellationRequested || document.isClosed ||
+      document.version !== documentVersion || cache !== this.displayCache;
+    let timedOut = false;
+    let missing = false;
+    let requested = false;
+    // Read only lines the scanner reaches and reuse them for ranking and positioning.
+    const lines: string[] = [];
     const hints = await buildCommentHints({
-      lines,
-      range: {
-        startLine: range.start.line,
-        endLineInclusive: range.end.line
-      },
+      lines: (line) => lines[line - start] ??= document.lineAt(line).text,
+      range: { startLine: start, endLineInclusive: end },
       languageId: document.languageId,
-      documentUri: document.uri.toString(),
+      documentUri,
       documentVersion,
       config,
       languageAdapter,
       includeCandidateData: true,
-      isCancellationRequested: () => token.isCancellationRequested,
+      isCancellationRequested: obsolete,
+      onTimeout: () => { timedOut = true; },
       resolver: {
-        resolveSummary: async (candidate, documentUri, documentVersion) => {
-          if (token.isCancellationRequested) {
-            return undefined;
-          }
-          return this.resolver.resolveSummary(candidate, documentUri, documentVersion, languageAdapter);
-        },
-        resolve: async (candidate, documentUri, documentVersion) => {
-          if (token.isCancellationRequested) {
-            return undefined;
-          }
-          return this.resolver.resolve(candidate, documentUri, documentVersion, languageAdapter);
+        resolve: async (candidate) => {
+          requested = true;
+          const summary = await this.resolver.resolveSummary(candidate, documentUri, documentVersion, languageAdapter);
+          if (!summary) missing = true;
+          return summary;
         }
       }
     });
 
-    if (token.isCancellationRequested || document.version !== documentVersion) {
-      return [];
-    }
-
-    return hints.map((hint) => {
-      const labelPart = new vscode.InlayHintLabelPart(hint.label);
-      const inlayHint = new vscode.InlayHint(
-        new vscode.Position(hint.line, hint.character),
-        [labelPart],
-        vscode.InlayHintKind.Parameter
-      );
+    if (obsolete()) return [];
+    if (requested) this.retryStartup(document.languageId, timedOut || missing);
+    const result = hints.map((hint) => {
+      const position = new vscode.Position(hint.line, hint.character);
+      const inlayHint = new vscode.InlayHint(position, hint.label, vscode.InlayHintKind.Parameter);
       inlayHint.paddingLeft = true;
-      this.resolveData.set(inlayHint, {
-        candidates: hint.candidates ?? (hint.candidate ? [hint.candidate] : []),
-        documentUri: document.uri.toString(),
-        documentVersion,
-        languageId: document.languageId
-      });
+      if (config.enableHintInteractions && hint.candidate) {
+        const labels = hint.labelParts?.visible ?? [hint.label];
+        inlayHint.label = labels.map((value) => new vscode.InlayHintLabelPart(value));
+        if (hint.labelParts?.overflow) inlayHint.label.push(new vscode.InlayHintLabelPart(hint.labelParts.overflow));
+        this.resolveData.set(inlayHint, {
+          candidates: hint.candidates ?? [hint.candidate],
+          visibleCount: labels.length,
+          documentUri, documentVersion, languageId: document.languageId, cache
+        });
+      }
       return inlayHint;
     });
+
+    // Only display-only hints remain immutable after delivery. Never pin a timed-out response.
+    if (!config.enableHintInteractions && !timedOut && result.length) {
+      cache.set(document, {
+        version: documentVersion, start, end,
+        expiresAt: Date.now() + MISS_TTL_MS,
+        hints: result.slice()
+      });
+    }
+    return result;
   }
 
   async resolveInlayHint(inlayHint: vscode.InlayHint, token: vscode.CancellationToken): Promise<vscode.InlayHint> {
-    const config = readCommentDocLensConfig(this.configReader);
-    if (!config.enableHintInteractions || token.isCancellationRequested) {
-      return inlayHint;
-    }
-
+    if (!this.config.enableHintInteractions || token.isCancellationRequested) return inlayHint;
     const data = this.resolveData.get(inlayHint);
-    if (!data || data.candidates.length === 0) {
-      return inlayHint;
-    }
+    if (!data || data.cache !== this.displayCache || typeof inlayHint.label === 'string') return inlayHint;
+    const adapter = this.languageRegistry.getAdapter(data.languageId);
+    if (!adapter) return inlayHint;
 
-    const languageAdapter = this.languageRegistry.getAdapter(data.languageId);
-    if (!languageAdapter) {
-      return inlayHint;
-    }
+    const timeout = Math.max(this.config.resolveTimeoutMs, adapter.resolveTimeoutMs ?? 0);
+    const resolved = await mapWithConcurrency(data.candidates, MAX_INTERACTION_RESOLVES, async (candidate) => {
+      if (token.isCancellationRequested || data.cache !== this.displayCache) return undefined;
+      return withTimeout(this.resolver.resolve(candidate, data.documentUri, data.documentVersion, adapter), timeout);
+    });
+    if (token.isCancellationRequested || data.cache !== this.displayCache) return inlayHint;
 
-    const resolved = (
-      await mapWithConcurrency(data.candidates, MAX_INTERACTION_RESOLVES, async (candidate) => ({
-        word: candidate.word,
-        documentation: token.isCancellationRequested
-          ? undefined
-          : await this.resolver.resolve(candidate, data.documentUri, data.documentVersion, languageAdapter)
-      }))
-    ).filter((item): item is { word: string; documentation: ResolvedDocumentation } =>
-      item.documentation !== undefined);
-
-    if (resolved.length === 0 || token.isCancellationRequested) {
-      return inlayHint;
+    const overflow: string[] = [];
+    for (const [index, documentation] of resolved.entries()) {
+      if (!documentation) continue;
+      if (index >= data.visibleCount) {
+        overflow.push(`${data.candidates[index].word}:\n${documentation.fullText}`);
+        continue;
+      }
+      const part = inlayHint.label[index];
+      part.tooltip = documentation.fullText;
+      if (documentation.location) part.location = toVscodeLocation(documentation.location);
     }
-
-    const labelPart = getFirstLabelPart(inlayHint);
-    labelPart.tooltip = resolved.length === 1
-      ? resolved[0].documentation.fullText
-      : resolved.map((item) => `${item.word}:\n${item.documentation.fullText}`).join('\n\n');
-    const located = resolved.find((item) => item.documentation.location);
-    if (located?.documentation.location) {
-      labelPart.location = toVscodeLocation(located.documentation.location);
-    }
-    inlayHint.label = [labelPart];
+    if (overflow.length) inlayHint.label[data.visibleCount].tooltip = overflow.join('\n\n');
     this.diagnostics.record('info', 'Resolved inlay hint details lazily.', {
       languageId: data.languageId,
       candidateCount: data.candidates.length,
-      hasLocation: Boolean(located)
+      hasLocation: resolved.some((item) => item?.location)
     });
     return inlayHint;
   }
@@ -351,9 +402,11 @@ class CommentDocLensInlayHintProvider implements vscode.InlayHintsProvider {
 
 interface InlayHintResolveData {
   candidates: SymbolCandidate[];
+  visibleCount: number;
   documentUri: string;
   documentVersion: number;
   languageId: string;
+  cache: WeakMap<vscode.TextDocument, DisplayCache>;
 }
 
 function toVscodeLocation(location: LocationLike): vscode.Location {
@@ -361,14 +414,6 @@ function toVscodeLocation(location: LocationLike): vscode.Location {
     vscode.Uri.parse(location.uri),
     new vscode.Position(location.line, location.character)
   );
-}
-
-function collectLines(document: vscode.TextDocument, range: vscode.Range): string[] {
-  const lines: string[] = [];
-  for (let line = range.start.line; line <= range.end.line; line++) {
-    lines.push(document.lineAt(line).text);
-  }
-  return lines;
 }
 
 async function diagnoseWorkspace(
@@ -428,19 +473,6 @@ async function diagnoseWorkspace(
   return diagnoses;
 }
 
-function getFirstLabelPart(inlayHint: vscode.InlayHint): vscode.InlayHintLabelPart {
-  if (typeof inlayHint.label === 'string') {
-    return new vscode.InlayHintLabelPart(inlayHint.label);
-  }
-
-  return inlayHint.label[0] ?? new vscode.InlayHintLabelPart('');
-}
-
-function createVscodeConfigReader(): ConfigReader {
-  const config = vscode.workspace.getConfiguration('commentDocLens');
-  return {
-    get(key, defaultValue) {
-      return config.get(key, defaultValue);
-    }
-  };
+function readVscodeConfig(): CommentDocLensConfig {
+  return readCommentDocLensConfig(vscode.workspace.getConfiguration('commentDocLens'));
 }
