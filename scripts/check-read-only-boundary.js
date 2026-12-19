@@ -39,7 +39,8 @@ function listSourceFiles(directory = SRC_DIR) {
 }
 
 function importsVscode(content) {
-  return /from ['"]vscode['"]/.test(content) || /require\(['"]vscode['"]\)/.test(content);
+  return /\b(?:from|import)\s+(['"])vscode\1/.test(content) ||
+    /\b(?:require|import)\s*\(\s*(['"])vscode\1\s*\)/.test(content);
 }
 
 /** @param {{path: string, content: string}[]} sources */

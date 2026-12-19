@@ -157,6 +157,19 @@ test('language support check requires experimental adapters to record a capture 
   assert.equal(withCaptureButNoFixture.some((failure) => failure.includes('holds no go source file')), true);
 });
 
+test('language support check accepts portable named fixture paths for experimental adapters', () => {
+  const experimental = adapter({ supportLevel: 'experimental' });
+  const result = findLanguageSupportFailures(languageInput({
+    registry: { defaultLanguageAdapters: [experimental] },
+    exportNames: new Map([[experimental, 'goLanguageAdapter']]),
+    matrix: new Map([['go', { level: 'experimental' }]]),
+    captures: new Map([['go', { languageName: 'Go', fixtureRoot: 'test-fixtures/language-service/go', status: 'pending' }]]),
+    fixtureFiles: ['test-fixtures/language-service/go/order.go']
+  }));
+  assert.deepEqual(result, []);
+});
+
+
 test('read-only boundary check rejects network, LLM, process, and rewrite calls', () => {
   const sources = [
     { path: 'src/a.ts', content: 'const response = await fetch(url);' },
@@ -190,6 +203,22 @@ test('vscode seam check keeps the editor API inside the seam', () => {
   assert.equal(failures.length, 1);
   assert.match(failures[0], /src\/hintBuilder\.ts/);
 });
+
+test('VS Code boundary also recognizes side-effect and spaced literal imports', () => {
+  const statements = [
+    ['import ', "'vscode';"].join(''),
+    ['import ( ', '"vscode" );'].join(''),
+    ['require (', "'vscode' );"].join('')
+  ];
+  for (const content of statements) {
+    assert.equal(findVscodeSeamFailures([{ path: 'src/hintBuilder.ts', content }]).length, 1);
+    assert.equal(findVscodeSeamFailures([{ path: 'src/vscode/hover.ts', content }]).length, 0);
+    const testImports = "import test from 'node:test';\nimport assert from 'node:assert/strict';\n";
+    assert.equal(findTestConventionFailures([{ path: 'test/example.test.ts', content: testImports + content }]).length, 1);
+  }
+  assert.deepEqual(findVscodeSeamFailures([{ path: 'src/a.ts', content: "import('vscode-like')" }]), []);
+});
+
 
 test('display-first check requires the interactions guard before tooltip and location', () => {
   assert.deepEqual(

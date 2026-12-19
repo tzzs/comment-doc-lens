@@ -1,6 +1,6 @@
 const { execFileSync } = require('node:child_process');
 const { existsSync, readFileSync, readdirSync } = require('node:fs');
-const { basename, extname, join } = require('node:path');
+const { basename, extname, join, posix } = require('node:path');
 
 const root = process.cwd();
 
@@ -216,7 +216,7 @@ function findLanguageSupportFailures(input) {
       }
 
       if (capture) {
-        const fixtureRoot = join(LANGUAGE_SERVICE_FIXTURE_ROOT, basename(capture.fixtureRoot));
+        const fixtureRoot = posix.join(LANGUAGE_SERVICE_FIXTURE_ROOT, posix.basename(capture.fixtureRoot));
         const fixtureExists = fixtureFiles.some(
           (file) => file.startsWith(`${fixtureRoot}/`)
             && adapter.sourceFileExtensions.includes(extname(file).replace('.', ''))
